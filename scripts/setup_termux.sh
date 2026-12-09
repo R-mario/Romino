@@ -18,7 +18,14 @@ MODEL_URL="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/q
 BARK_F16_URL="https://huggingface.co/Green-Sky/bark-ggml/resolve/main/bark-small_weights-f16.bin"
 BARK_F16_FILE="$MODELS_DIR/bark-small_weights-f16.bin"
 BARK_Q4_FILE="$MODELS_DIR/bark-small_weights-q4_0.bin"
+SD_DIR="${SD_DIR:-$HOME/stable-diffusion.cpp}"
+SD_MODEL_URL="https://huggingface.co/Green-Sky/SD-Turbo-GGUF/resolve/main/sd_turbo-f16-q8_0.gguf"
+SD_Q8_FILE="$MODELS_DIR/sd_turbo-q8_0.gguf"
+SD_Q4_FILE="$MODELS_DIR/sd_turbo-q4_0.gguf"
+TAESD_URL="https://huggingface.co/madebyollin/taesd/resolve/main/diffusion_pytorch_model.safetensors"
+TAESD_FILE="$MODELS_DIR/taesd.safetensors"
 INSTALL_BARK="${INSTALL_BARK:-1}"
+INSTALL_SD="${INSTALL_SD:-0}"
 CLEAN_BUILD_DIRS="${CLEAN_BUILD_DIRS:-1}"
 BUILD_JOBS="${BUILD_JOBS:-4}"
 
@@ -144,6 +151,43 @@ if [ "$INSTALL_BARK" = "1" ]; then
   fi
 else
   echo "[6/6] Instalación de bark.cpp omitida (INSTALL_BARK=0)."
+fi
+
+if [ "$INSTALL_SD" = "1" ]; then
+  echo "[Extra] Verificando stable-diffusion.cpp (sd-cli) y modelo SD-Turbo Q8_0 GGUF..."
+  if [ ! -x "$BIN_DIR/sd-cli" ] || [ "${FORCE_REBUILD:-0}" = "1" ]; then
+    if [ -d "$SD_DIR/.git" ]; then
+      git -C "$SD_DIR" pull --ff-only
+      git -C "$SD_DIR" submodule update --init --recursive
+    else
+      git clone --recursive --depth 1 https://github.com/leejet/stable-diffusion.cpp.git "$SD_DIR"
+    fi
+
+    cmake -S "$SD_DIR" -B "$SD_DIR/build" -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DSD_BUILD_SHARED_LIBS=OFF \
+      -DSD_WEBP=OFF \
+      -DSD_WEBM=OFF \
+      -DCMAKE_C_FLAGS="-O3 -march=armv8.2-a+fp16" \
+      -DCMAKE_CXX_FLAGS="-O3 -march=armv8.2-a+fp16"
+    cmake --build "$SD_DIR/build" --config Release -j"$BUILD_JOBS" --target sd-cli
+
+    cp "$SD_DIR/build/bin/sd-cli" "$BIN_DIR/sd-cli"
+    chmod +x "$BIN_DIR/sd-cli"
+    if [ "$CLEAN_BUILD_DIRS" = "1" ]; then
+      rm -rf "$SD_DIR/build"
+    fi
+  fi
+
+  if [ ! -f "$SD_Q4_FILE" ]; then
+    wget -c --progress=dot:giga -O "$SD_Q8_FILE" "$SD_MODEL_URL"
+    "$BIN_DIR/sd-cli" -M convert -m "$SD_Q8_FILE" -o "$SD_Q4_FILE" --type q4_0
+    rm -f "$SD_Q8_FILE"
+  fi
+  if [ ! -f "$TAESD_FILE" ]; then
+    wget -c -O "$TAESD_FILE" "$TAESD_URL"
+  fi
 fi
 
 echo ""

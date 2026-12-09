@@ -96,25 +96,33 @@ class BotConfig:
 
     # Motor LLM
     llama_base_url: str = "http://127.0.0.1:8080"
+    llama_models_dir: str = "~/models"
     llm_timeout_seconds: float = 45.0
-    max_tokens: int = 120
-    temperature: float = 0.8
-    top_p: float = 0.9
-    repeat_penalty: float = 1.15
+    max_tokens: int = 60
+    temperature: float = 0.95
+    top_p: float = 1.0
+    min_p: float = 0.08
+    repeat_penalty: float = 1.05
 
-    # Prompts
+    # Prompts (todo va en el mensaje de sistema; el mensaje de usuario es solo la conversación)
     system_prompt: str = (
-        "Eres un participante más en un grupo de Telegram en español. "
-        "Responde de forma muy breve (1 a 3 frases), natural, directa y sin formalismos innecesarios."
+        "Eres Romino, un integrante de un grupo de amigos de Telegram. "
+        "Hablas en español de España, como en un chat: frases cortas, sin listas ni explicaciones. "
+        "Eres bastante estúpido."
     )
     summary_intervention_instruction: str = (
-        "Haz un comentario breve (1 a 2 frases) reaccionando de forma general al tema "
-        "que se está comentando recientemente en el grupo, sin limitarte solo al último mensaje."
+        "Suelta un comentario sobre lo que se está hablando en el grupo."
     )
-    delayed_reply_instruction: str = (
-        "Retoma con naturalidad el mensaje anterior indicado haciendo un comentario breve "
-        "(1 a 2 frases), como alguien que acaba de leer ese mensaje del grupo un rato después."
-    )
+    delayed_reply_instruction: str = "Contesta al último mensaje."
+    insult_instruction: str = "Esta vez mete un insulto bruto en tu respuesta."
+    insult_probability: float = 0.15
+    # Frases fijas: cuando el motor está ocupado y cuando la respuesta generada no es válida
+    busy_reply: str = "os quereis callar fillos de puta"
+    fallback_reply: str = "Yo soy Romino Empeños."
+
+    # Recorte duro de las respuestas generadas (0 = sin límite)
+    reply_max_sentences: int = 2
+    reply_max_chars: int = 160
 
     # Contexto
     max_context_messages: int = 15
@@ -139,21 +147,45 @@ class BotConfig:
     delayed_reply_cooldown_seconds: int = 1800
     delayed_summary_ratio: float = 0.25
 
+    # Reacciones con emoji al azar (sin LLM ni contexto)
+    reaction_probability: float = 0.03
+
     # Concurrencia
-    notify_when_busy: bool = False
+    notify_when_busy: bool = True
 
     # Síntesis de voz local (bark.cpp GGML bajo demanda)
     tts_enabled: bool = True
     bark_bin: str = "~/bin/bark-main"
     bark_model_path: str = "~/models/bark-small_weights-q4_0.bin"
     bark_threads: int = 8
+    bark_decode_threads: int = 0
     bark_timeout_seconds: float = 240.0
+    tts_max_total_seconds: float = 180.0
+    tts_audio_filters: bool = True
     voice_reply_probability: float = 0.10
     delayed_voice_probability: float = 0.35
     tts_max_chars: int = 220
     tts_chunk_max_chars: int = 75
     tts_max_chunks: int = 3
     tts_send_text_caption: bool = False
+
+    # Generación de imágenes local (stable-diffusion.cpp SD-Turbo GGUF bajo demanda)
+    image_gen_enabled: bool = True
+    sd_bin: str = "~/bin/sd-cli"
+    sd_model_path: str = "~/models/sd_turbo-q4_0.gguf"
+    sd_taesd_path: str = "~/models/taesd.safetensors"
+    sd_threads: int = 8
+    sd_timeout_seconds: float = 240.0
+    sd_width: int = 384
+    sd_height: int = 384
+    sd_steps: int = 3
+    sd_cfg_scale: float = 1.0
+    sd_translate_prompt: bool = True
+    translator_model_dir: str = "~/models/translate-es_en"
+    translator_threads: int = 4
+    image_reply_probability: float = 0.03
+    delayed_image_probability: float = 0.10
+    image_send_text_caption: bool = False
 
     # Persistencia de estado, historial y ajustes en caliente (/config)
     memory_enabled: bool = True
@@ -182,6 +214,15 @@ class BotConfig:
             raise ValueError("MAX_MESSAGE_CHARS debe ser al menos 20.")
         if self.temperature <= 0:
             raise ValueError("TEMPERATURE debe ser mayor que 0.")
+        if not (0.0 < self.top_p <= 1.0):
+            raise ValueError("TOP_P debe estar entre 0 (excluido) y 1.0.")
+        _validate_probability("MIN_P", self.min_p)
+        if self.repeat_penalty <= 0:
+            raise ValueError("REPEAT_PENALTY debe ser mayor que 0.")
+        if self.reply_max_sentences < 0:
+            raise ValueError("REPLY_MAX_SENTENCES no puede ser negativo (0 = sin límite).")
+        if self.reply_max_chars != 0 and self.reply_max_chars < 20:
+            raise ValueError("REPLY_MAX_CHARS debe ser 0 (sin límite) o al menos 20.")
 
         _validate_probability("MENTION_PROBABILITY", self.mention_probability)
         _validate_probability("REPLY_TO_BOT_PROBABILITY", self.reply_to_bot_probability)
@@ -191,17 +232,39 @@ class BotConfig:
         _validate_probability("DELAYED_SUMMARY_RATIO", self.delayed_summary_ratio)
         _validate_probability("VOICE_REPLY_PROBABILITY", self.voice_reply_probability)
         _validate_probability("DELAYED_VOICE_PROBABILITY", self.delayed_voice_probability)
+        _validate_probability("IMAGE_REPLY_PROBABILITY", self.image_reply_probability)
+        _validate_probability("DELAYED_IMAGE_PROBABILITY", self.delayed_image_probability)
+        _validate_probability("INSULT_PROBABILITY", self.insult_probability)
+        _validate_probability("REACTION_PROBABILITY", self.reaction_probability)
 
         if self.bark_threads <= 0:
             raise ValueError("BARK_THREADS debe ser mayor que 0.")
+        if self.bark_decode_threads < 0:
+            raise ValueError("BARK_DECODE_THREADS no puede ser negativo.")
         if self.bark_timeout_seconds <= 0:
             raise ValueError("BARK_TIMEOUT_SECONDS debe ser mayor que 0.")
+        if self.tts_max_total_seconds <= 0:
+            raise ValueError("TTS_MAX_TOTAL_SECONDS debe ser mayor que 0.")
         if self.tts_max_chars < 20:
             raise ValueError("TTS_MAX_CHARS debe ser al menos 20.")
         if self.tts_chunk_max_chars < 20:
             raise ValueError("TTS_CHUNK_MAX_CHARS debe ser al menos 20.")
         if self.tts_max_chunks < 1:
             raise ValueError("TTS_MAX_CHUNKS debe ser al menos 1.")
+        if self.sd_threads <= 0:
+            raise ValueError("SD_THREADS debe ser mayor que 0.")
+        if self.sd_timeout_seconds <= 0:
+            raise ValueError("SD_TIMEOUT_SECONDS debe ser mayor que 0.")
+        if self.sd_width < 256 or self.sd_width > 768 or self.sd_width % 64 != 0:
+            raise ValueError("SD_WIDTH debe ser múltiplo de 64 entre 256 y 768.")
+        if self.sd_height < 256 or self.sd_height > 768 or self.sd_height % 64 != 0:
+            raise ValueError("SD_HEIGHT debe ser múltiplo de 64 entre 256 y 768.")
+        if self.sd_steps < 1 or self.sd_steps > 20:
+            raise ValueError("SD_STEPS debe estar entre 1 y 20.")
+        if self.sd_cfg_scale < 1.0:
+            raise ValueError("SD_CFG_SCALE debe ser al menos 1.0.")
+        if self.translator_threads <= 0:
+            raise ValueError("TRANSLATOR_THREADS debe ser mayor que 0.")
         if self.memory_update_every_messages < 2:
             raise ValueError("MEMORY_UPDATE_EVERY_MESSAGES debe ser al menos 2.")
         if self.memory_max_chars < 80:
@@ -253,11 +316,13 @@ class BotConfig:
             allowed_chat_ids=_parse_int_set(get("ALLOWED_CHAT_IDS")),
             admin_user_id=int(admin_raw) if admin_raw else None,
             llama_base_url=get("LLAMA_BASE_URL", "http://127.0.0.1:8080").rstrip("/"),
+            llama_models_dir=get("LLAMA_MODELS_DIR") or cls.llama_models_dir,
             llm_timeout_seconds=float(get("LLM_TIMEOUT_SECONDS", "45")),
-            max_tokens=int(get("MAX_TOKENS", "120")),
-            temperature=float(get("TEMPERATURE", "0.8")),
-            top_p=float(get("TOP_P", "0.9")),
-            repeat_penalty=float(get("REPEAT_PENALTY", "1.15")),
+            max_tokens=int(get("MAX_TOKENS", "60")),
+            temperature=float(get("TEMPERATURE", "0.95")),
+            top_p=float(get("TOP_P", "1.0")),
+            min_p=float(get("MIN_P", "0.08")),
+            repeat_penalty=float(get("REPEAT_PENALTY", "1.05")),
             system_prompt=get("SYSTEM_PROMPT") or cls.system_prompt,
             summary_intervention_instruction=(
                 get("SUMMARY_INTERVENTION_INSTRUCTION") or cls.summary_intervention_instruction
@@ -265,6 +330,12 @@ class BotConfig:
             delayed_reply_instruction=(
                 get("DELAYED_REPLY_INSTRUCTION") or cls.delayed_reply_instruction
             ),
+            insult_instruction=get("INSULT_INSTRUCTION") or cls.insult_instruction,
+            insult_probability=float(get("INSULT_PROBABILITY", "0.15")),
+            busy_reply=get("BUSY_REPLY") or cls.busy_reply,
+            fallback_reply=get("FALLBACK_REPLY") or cls.fallback_reply,
+            reply_max_sentences=int(get("REPLY_MAX_SENTENCES", "2")),
+            reply_max_chars=int(get("REPLY_MAX_CHARS", "160")),
             max_context_messages=int(get("MAX_CONTEXT_MESSAGES", "15")),
             prompt_context_messages=int(get("PROMPT_CONTEXT_MESSAGES", "6")),
             max_message_chars=int(get("MAX_MESSAGE_CHARS", "280")),
@@ -284,18 +355,38 @@ class BotConfig:
             delayed_reply_max_age_seconds=int(get("DELAYED_REPLY_MAX_AGE_SECONDS", "7200")),
             delayed_reply_cooldown_seconds=int(get("DELAYED_REPLY_COOLDOWN_SECONDS", "1800")),
             delayed_summary_ratio=float(get("DELAYED_SUMMARY_RATIO", "0.25")),
-            notify_when_busy=_parse_bool(get("NOTIFY_WHEN_BUSY"), False),
+            reaction_probability=float(get("REACTION_PROBABILITY", "0.03")),
+            notify_when_busy=_parse_bool(get("NOTIFY_WHEN_BUSY"), True),
             tts_enabled=_parse_bool(get("TTS_ENABLED"), True),
             bark_bin=get("BARK_BIN") or cls.bark_bin,
             bark_model_path=get("BARK_MODEL_PATH") or cls.bark_model_path,
             bark_threads=int(get("BARK_THREADS", "8")),
+            bark_decode_threads=int(get("BARK_DECODE_THREADS", "0")),
             bark_timeout_seconds=float(get("BARK_TIMEOUT_SECONDS", "240")),
+            tts_max_total_seconds=float(get("TTS_MAX_TOTAL_SECONDS", "180")),
+            tts_audio_filters=_parse_bool(get("TTS_AUDIO_FILTERS"), True),
             voice_reply_probability=float(get("VOICE_REPLY_PROBABILITY", "0.10")),
             delayed_voice_probability=float(get("DELAYED_VOICE_PROBABILITY", "0.35")),
             tts_max_chars=int(get("TTS_MAX_CHARS", "220")),
             tts_chunk_max_chars=int(get("TTS_CHUNK_MAX_CHARS", "75")),
             tts_max_chunks=int(get("TTS_MAX_CHUNKS", "3")),
             tts_send_text_caption=_parse_bool(get("TTS_SEND_TEXT_CAPTION"), False),
+            image_gen_enabled=_parse_bool(get("IMAGE_GEN_ENABLED"), True),
+            sd_bin=get("SD_BIN") or cls.sd_bin,
+            sd_model_path=get("SD_MODEL_PATH") or cls.sd_model_path,
+            sd_taesd_path=get("SD_TAESD_PATH") or cls.sd_taesd_path,
+            sd_threads=int(get("SD_THREADS", "8")),
+            sd_timeout_seconds=float(get("SD_TIMEOUT_SECONDS", "240")),
+            sd_width=int(get("SD_WIDTH", "384")),
+            sd_height=int(get("SD_HEIGHT", "384")),
+            sd_steps=int(get("SD_STEPS", "3")),
+            sd_cfg_scale=float(get("SD_CFG_SCALE", "1.0")),
+            sd_translate_prompt=_parse_bool(get("SD_TRANSLATE_PROMPT"), True),
+            translator_model_dir=get("TRANSLATOR_MODEL_DIR") or cls.translator_model_dir,
+            translator_threads=int(get("TRANSLATOR_THREADS", "4")),
+            image_reply_probability=float(get("IMAGE_REPLY_PROBABILITY", "0.03")),
+            delayed_image_probability=float(get("DELAYED_IMAGE_PROBABILITY", "0.10")),
+            image_send_text_caption=_parse_bool(get("IMAGE_SEND_TEXT_CAPTION"), False),
             memory_enabled=_parse_bool(get("MEMORY_ENABLED"), True),
             memory_update_every_messages=int(get("MEMORY_UPDATE_EVERY_MESSAGES", "20")),
             memory_max_chars=int(get("MEMORY_MAX_CHARS", "450")),

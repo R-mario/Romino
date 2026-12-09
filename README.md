@@ -117,7 +117,13 @@ Ejemplos de ajuste en caliente:
 /romino_config tts_max_chars 140      # Límite de caracteres por audio (controla latencia)
 /romino_config memory true            # Activa/desactiva memoria evolutiva por grupo
 /romino_config memory_every 20        # Auto-resumen cada 20 mensajes nuevos
-/romino_config max_tokens 100         # Recorta longitud máxima para acelerar respuestas
+/romino_config max_tokens 60          # Recorta longitud máxima para acelerar respuestas
+/romino_config reply_sentences 1      # Máximo de frases por intervención (0 = sin límite)
+/romino_config reply_chars 120        # Máximo de caracteres por intervención, corta en fin de frase (0 = sin límite)
+/romino_config insult 0.15            # Probabilidad de que meta un insulto en la respuesta
+/romino_config reaction 0.03          # Probabilidad de reaccionar con un emoji al azar a cada mensaje
+/romino_config busy_msg true          # Contesta BUSY_REPLY si le mencionan mientras está ocupado
+/romino_config min_p 0.08             # Muestreo: min_p (junto a temp, top_p y repeat_penalty)
 ```
 
 ---

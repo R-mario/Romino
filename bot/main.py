@@ -5,13 +5,20 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from telegram import BotCommand
+from telegram import (
+    BotCommand,
+    BotCommandScopeAllGroupChats,
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeDefault,
+)
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, filters
 
 from bot.config import BotConfig
 from bot.context import GroupContextStore
 from bot.handlers import BotController
+from bot.image_gen import StableDiffusionCpp
 from bot.llm_client import LlamaClient
+from bot.translator import LocalCTranslate2Translator
 from bot.tts import BarkCppTTS
 
 logging.basicConfig(
@@ -33,11 +40,15 @@ def build_application(env_path: Path | None = None) -> Any:
     )
     llm_client = LlamaClient(config)
     tts_client = BarkCppTTS(config)
+    image_client = StableDiffusionCpp(config)
+    translator_client = LocalCTranslate2Translator(config)
     controller = BotController(
         config=config,
         store=store,
         llm_client=llm_client,
         tts_client=tts_client,
+        image_client=image_client,
+        translator_client=translator_client,
     )
 
     delayed_task: asyncio.Task[None] | None = None
@@ -46,17 +57,29 @@ def build_application(env_path: Path | None = None) -> Any:
         nonlocal delayed_task
         delayed_task = asyncio.create_task(controller.delayed_loop(application.bot))
         try:
-            await application.bot.set_my_commands(
-                [
-                    BotCommand("romino_voz", "Generar nota de voz con Suno Bark"),
-                    BotCommand("romino_id", "Ver ID de este chat"),
-                    BotCommand("romino_reset", "Limpiar contexto reciente del chat"),
-                    BotCommand("romino_memoria", "Ver/editar memoria del grupo (admin)"),
-                    BotCommand("romino_config", "Ajustar probabilidades y modos (admin)"),
-                    BotCommand("romino_status", "Estado del LLM, voz y batería (admin)"),
-                    BotCommand("romino_logs", "Ver últimas líneas del log (admin)"),
-                ]
-            )
+            all_commands = [
+                BotCommand("romino_voz", "Generar nota de voz con Suno Bark"),
+                BotCommand("romino_img", "Generar imagen local con SD-Turbo"),
+                BotCommand("romino_id", "Ver ID de este chat"),
+                BotCommand("romino_reset", "Limpiar contexto reciente del chat"),
+                BotCommand("romino_memoria", "Ver/editar memoria del grupo (admin)"),
+                BotCommand("romino_config", "Ajustar probabilidades y modos (admin)"),
+                BotCommand("romino_modelo", "Ver o cambiar el modelo LLM activo (admin)"),
+                BotCommand("romino_status", "Estado del LLM, voz, imágenes y batería (admin)"),
+                BotCommand("romino_logs", "Ver últimas líneas del log (admin)"),
+            ]
+            group_commands = [
+                BotCommand("romino_voz", "Generar nota de voz con Suno Bark"),
+                BotCommand("romino_img", "Generar imagen local con SD-Turbo"),
+                BotCommand("romino_id", "Ver ID de este chat"),
+                BotCommand("romino_reset", "Limpiar contexto reciente del chat"),
+                BotCommand("romino_memoria", "Ver/editar memoria del grupo (admin)"),
+                BotCommand("romino_config", "Ajustar probabilidades y modos (admin)"),
+                BotCommand("romino_modelo", "Ver o cambiar el modelo LLM activo (admin)"),
+            ]
+            await application.bot.set_my_commands(all_commands, scope=BotCommandScopeDefault())
+            await application.bot.set_my_commands(all_commands, scope=BotCommandScopeAllPrivateChats())
+            await application.bot.set_my_commands(group_commands, scope=BotCommandScopeAllGroupChats())
         except Exception as exc:
             logger.warning("No se pudieron registrar comandos en Telegram: %s", exc)
         logger.info(
@@ -93,9 +116,11 @@ def build_application(env_path: Path | None = None) -> Any:
     app.add_handler(CommandHandler("romino_reset", controller.cmd_reset))
     app.add_handler(CommandHandler("romino_status", controller.cmd_status))
     app.add_handler(CommandHandler("romino_config", controller.cmd_config))
+    app.add_handler(CommandHandler("romino_modelo", controller.cmd_modelo))
     app.add_handler(CommandHandler("romino_memoria", controller.cmd_memoria))
     app.add_handler(CommandHandler("romino_logs", controller.cmd_logs))
     app.add_handler(CommandHandler("romino_voz", controller.cmd_voz))
+    app.add_handler(CommandHandler("romino_img", controller.cmd_img))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, controller.handle_message))
     return app
 

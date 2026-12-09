@@ -40,6 +40,7 @@ class MockLocalLLM:
         intervention: InterventionType,
         context_messages: list[Any],
         target_message: Any = None,
+        **_: Any,
     ) -> str:
         if intervention in (
             InterventionType.RANDOM_GROUP_SUMMARY,
